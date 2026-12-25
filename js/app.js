@@ -63,6 +63,9 @@ function frame(now) {
   view.draw(shown.head - map.getBearing(), Math.min(map.getPitch(), 74), shown.v, dt, 13.5 + Math.max(0, 15.5 - map.getZoom()) * 5); A.engineSpeed(shown.v);
   const kmh = Math.round(shown.v * 3.6), e = $('.speed b'); if (e && e.textContent !== String(kmh)) { e.textContent = kmh; $('.speed').classList.toggle('over', !!S.limit && kmh > S.limit + 3); }
 }
+// o mapa acompanha qualquer mudança de tela (girar, abrir pelo ícone, barra do Safari)
+let size = ''; function resized() { const c = map.getContainer(), t = map.transform, now = c.clientWidth + 'x' + c.clientHeight, stale = t.width !== c.clientWidth || t.height !== c.clientHeight; if (stale) map.resize(); if (!stale && now === size) return; size = now; if (S.follow) recenter(); }
+addEventListener('resize', () => setTimeout(resized, 120)); setInterval(resized, 1000);
 function recenter() { S.follow = true; still = 0; const nav = S.nav; map.easeTo({ center: shown.p, bearing: shown.head, pitch: nav ? 66 : 58, zoom: nav ? 17.3 : Math.max(map.getZoom(), 16), padding: { top: innerHeight * (nav ? .36 : .16), bottom: 0, left: 0, right: 0 }, duration: 700 }); hud(); }
 
 /* ---------- telas principais ---------- */
@@ -144,7 +147,7 @@ function near() {
   if (S.warn && N.dist(S.pos, S.warn.at) > 500) { S.warn = null; hud(); } if (!hit) return; S.warned.add(hit.id); S.warn = hit; A.play('alert'); A.say(T().alerts[hit.kind]); hud(); setTimeout(() => { if (S.warn === hit) { S.warn = null; hud(); } }, 12000);
 }
 const warnUI = () => { const r = S.warn, a = ALERTS[r.kind]; return h('div', { cls: 'panel alert' }, bdg(a.icon, a.color, ''), h('div', { style: 'flex:1' }, h('b', {}, `${a.label} a ${N.fmtD(N.dist(S.pos, r.at))}`), h('small', {}, r.text || origin(r))), h('button', { onclick: () => { drop(r); S.warn = null; hud(); } }, 'Sumiu')); };
-async function loadCameras() { const r = S.nav; try { const c = await N.cameras(r.line); if (S.nav === r) { S.cams = c; pinsDraw(); } } catch (e) { console.warn('radares:', e.message); toast('Radares indisponíveis agora'); } }
+async function loadCameras(n = 0, r = S.nav) { if (!r || S.nav !== r) return; try { const c = await N.cameras(r.line); if (S.nav === r) { S.cams = c; pinsDraw(); } } catch (e) { console.warn('radares:', e.message); if (!n) toast('Radares demorando. Vou continuar tentando.'); if (n < 8) setTimeout(() => loadCameras(n + 1, r), 30000); } }
 async function refreshLive() {
   N.weather(S.pos).then(w => { S.wx = w; $('#rain').hidden = !w.rain; if (!S.nav) hud(); }).catch(() => { }); if (!S.key) return;
   try { const [x, y] = S.pos, d = .09; S.live = await N.incidents([x - d, y - d, x + d, y + d], S.key); S.liveErr = ''; pinsDraw(); } catch (e) { S.liveErr = e.status === 403 || e.status === 401 ? 'Chave recusada pela TomTom.' : 'Trânsito ao vivo sem resposta agora.'; }
@@ -184,5 +187,5 @@ function settings() {
     h('p', { cls: 'lab' }, 'Trânsito ao vivo'), h('p', { cls: 'note' }, S.liveErr || (S.key ? 'Chave salva. Vias coloridas, acidentes, obras e bloqueios atualizam sozinhos.' : 'Crie uma chave gratuita em developer.tomtom.com e cole aqui. Ela fica só neste celular.')), h('label', { cls: 'field' }, key), h('div', { style: 'height:12px' }), h('button', { cls: 'btn', style: 'width:100%', onclick: async () => { S.key = key.value.trim(); S.bad = 0; S.liveErr = ''; save('ttkey', S.key); if (!S.key) { S.live = []; pinsDraw(); } map.setStyle(mapStyle(S.id, T(), S.key), { diff: false }); await refreshLive(); A.play('select'); toast(!S.key ? 'Trânsito ao vivo desligado' : S.liveErr || 'Trânsito ao vivo ligado'); settings(); } }, 'Salvar chave')]);
 }
 dress(); recenter(); requestAnimationFrame(frame); if (first) welcome(); else { startGPS(); refreshLive(); addEventListener('pointerdown', () => A.unlock(), { once: true }); }
-if ('serviceWorker' in navigator && isSecureContext && !/^(localhost|127\.)/.test(location.hostname)) navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && isSecureContext && !/^(localhost|127\.)/.test(location.hostname)) navigator.serviceWorker.register('sw.js').catch(e => console.warn('modo offline:', e.message));
 if (location.hostname === 'localhost') window.RV = { S, map, N, A, go, preview, setWorld, garage, settings, shown };

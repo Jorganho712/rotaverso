@@ -49,7 +49,7 @@ export async function incidents(b, key) {
 }
 export async function cameras(line) {
   let w = 180, s = 90, e = -180, n = -90; for (const [x, y] of line) { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y); } if ((e - w) * (n - s) > 1.500) return [];
-  const ask = host => get(`https://${host}/api/interpreter`, { ms: 25000, method: 'POST', body: new URLSearchParams({ data: `[out:json][timeout:20];node["highway"="speed_camera"](${[s - .002, w - .002, n + .002, e + .002].map(v => v.toFixed(4)).join()});out 400;` }) }), j = await ask('overpass-api.de').catch(() => ask('overpass.private.coffee'));
+  const ask = host => get(`https://${host}/api/interpreter`, { ms: 25000, method: 'POST', body: new URLSearchParams({ data: `[out:json][timeout:20];node["highway"="speed_camera"](${[s - .002, w - .002, n + .002, e + .002].map(v => v.toFixed(4)).join()});out 400;` }) }), j = await ask('overpass-api.de').catch(() => ask('overpass.private.coffee')).catch(() => ask('overpass.kumi.systems'));
   return j.elements.map(c => ({ id: 'osm' + c.id, kind: 'camera', at: [c.lon, c.lat], text: c.tags?.maxspeed ? `Limite ${c.tags.maxspeed} km/h` : '', src: 'osm' })).filter(c => near(line, c.at) < 35);
 }
 const near = (line, p) => { let m = 1e9; for (let i = 1; i < line.length; i++) m = Math.min(m, seg(line[i - 1], line[i], p)[0]); return m; };

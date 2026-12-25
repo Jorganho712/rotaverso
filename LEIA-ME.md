@@ -3,14 +3,12 @@
 Navegação GPS com mapa real e seis mundos originais. Uso pessoal, sem App Store.
 
 ## Colocar no iPhone
-O iPhone só libera o GPS em endereço **https**, então o app precisa de uma hospedagem (gratuita).
-
-1. No PC, abra https://app.netlify.com/drop, entre na sua conta e arraste a pasta `rotaverso`.
-2. Abra no **Safari** do iPhone o endereço https que aparecer.
-3. Toque em Compartilhar › **Adicionar à Tela de Início**.
-4. Abra pelo ícone, escolha um mundo e permita a localização.
+1. Abra no **Safari**: https://jorganho712.github.io/rotaverso/
+2. Toque em Compartilhar › **Adicionar à Tela de Início**.
+3. Abra pelo ícone, escolha um mundo e permita a localização.
 
 O endereço é público para quem o tiver, mas chave, lugares e avisos ficam só no seu celular.
+Para publicar mudanças: `git add -A`, `git commit -m "mudança"`, `git push`. O site atualiza em cerca de 1 minuto.
 
 ## Trânsito ao vivo
 1. Crie uma conta gratuita em https://developer.tomtom.com e copie a chave (API key).
