@@ -27,7 +27,11 @@ setInterval(() => plant(map, T()), 4000);
 const carEl = h('canvas', { cls: 'car', 'aria-label': 'Seu carro' }); carEl.width = carEl.height = 264;
 const view = new CarView(carEl, 132), me = new maplibregl.Marker({ element: carEl }).setLngLat(S.pos).addTo(map);
 let pin; const pins = new Map();
-for (const ev of ['dragstart', 'rotatestart', 'pitchstart', 'zoomstart']) map.on(ev, e => { if (e.originalEvent && S.follow) { S.follow = false; map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 }); hud(); } });
+for (const ev of ['dragstart', 'rotatestart', 'pitchstart', 'zoomstart']) map.on(ev, e => { if (e.originalEvent) free(); });
+// Enquanto há dedo na tela a câmera automática espera; mexer nela cancelaria o gesto.
+let touching = false; const free = () => { if (S.follow) { S.follow = false; hud(); } };
+{ const c = map.getCanvasContainer(), o = { capture: true, passive: true }; c.addEventListener('touchstart', () => { touching = true; if (map.isEasing()) map.stop(); }, o); c.addEventListener('mousedown', () => { touching = true; }, o); c.addEventListener('wheel', free, o);
+  for (const ev of ['touchend', 'touchcancel']) addEventListener(ev, e => { touching = e.touches.length > 0; }, o); addEventListener('mouseup', () => { touching = false; }, o); addEventListener('blur', () => { touching = false; }); }
 let hold; map.on('touchstart', e => { clearTimeout(hold); if (e.points.length === 1) hold = setTimeout(() => dropped(e.lngLat), 650); }); for (const ev of ['touchend', 'touchmove', 'touchcancel']) map.on(ev, () => clearTimeout(hold)); map.on('contextmenu', e => dropped(e.lngLat));
 const dropped = l => { if (S.nav) return; A.play('select'); preview({ name: 'Ponto no mapa', sub: `${l.lat.toFixed(5)}, ${l.lng.toFixed(5)}`, at: [l.lng, l.lat] }); };
 
@@ -59,7 +63,7 @@ function frame(now) {
   if (S.nav && S.off < 45) { const lead = S.sim ? 0 : S.v * Math.min(1.2, (now - lastFix) / 1000); shown.d += (Math.min(S.at + lead, S.nav.len) - shown.d) * (S.sim ? 1 : k); shown.p = N.along(S.nav, shown.d); hd = N.heading(S.nav, shown.d); }
   else { shown.p[0] += (target[0] - shown.p[0]) * k; shown.p[1] += (target[1] - shown.p[1]) * k; }
   shown.head += N.angle(shown.head, hd) * (1 - Math.exp(-dt * 5)); me.setLngLat(shown.p); still += dt;
-  if (S.follow && !map.isEasing() && (still < 3 || moving())) { const z = S.nav ? 17.6 - Math.min(shown.v / 30, 1) * 1.5 : map.getZoom(), b = map.getBearing(); map.jumpTo({ center: shown.p, bearing: b + N.angle(b, shown.head) * (1 - Math.exp(-dt * 2.6)), zoom: S.nav ? map.getZoom() + (z - map.getZoom()) * dt * 1.5 : z }); }
+  if (S.follow && !touching && !map.isEasing() && (still < 3 || moving())) { const z = S.nav ? 17.6 - Math.min(shown.v / 30, 1) * 1.5 : map.getZoom(), b = map.getBearing(); map.jumpTo({ center: shown.p, bearing: b + N.angle(b, shown.head) * (1 - Math.exp(-dt * 2.6)), zoom: S.nav ? map.getZoom() + (z - map.getZoom()) * dt * 1.5 : z }); }
   view.draw(shown.head - map.getBearing(), Math.min(map.getPitch(), 74), shown.v, dt, 13.5 + Math.max(0, 15.5 - map.getZoom()) * 5); A.engineSpeed(shown.v);
   const kmh = Math.round(shown.v * 3.6), e = $('.speed b'); if (e && e.textContent !== String(kmh)) { e.textContent = kmh; $('.speed').classList.toggle('over', !!S.limit && kmh > S.limit + 3); }
 }
@@ -101,7 +105,7 @@ async function preview(p) {
   try { const r = await N.routes(S.pos, p.at, S.key); if (S.dest !== p) return; S.options = r; S.route = r[0]; if (r.liveError) toast('Trânsito ao vivo indisponível. Mostrando rota comum.'); showOptions(); fit(); }
   catch { if (S.dest === p) sheet(p.name, [h('p', { cls: 'note' }, 'Não consegui traçar essa rota agora.'), h('button', { cls: 'btn', style: 'width:100%', onclick: () => preview(p) }, 'Tentar de novo')], false, cancel); }
 }
-function fit() { S.follow = false; const b = new maplibregl.LngLatBounds(); S.route.line.forEach(c => b.extend(c)); map.fitBounds(b, { padding: { top: 90, bottom: Math.min(400, innerHeight * .5), left: 50, right: 50 }, pitch: 20, bearing: 0, duration: 900 }); hud(); }
+function fit() { S.follow = false; const b = new maplibregl.LngLatBounds(); S.route.line.forEach(c => b.extend(c)); map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 }); map.fitBounds(b, { padding: { top: 90, bottom: Math.min(400, innerHeight * .5), left: 50, right: 50 }, pitch: 20, bearing: 0, duration: 900 }); hud(); }
 function showOptions() {
   drawRoute(); const best = S.options[0].src === 'tomtom';
   sheet(S.dest.name, [h('p', { cls: 'note' }, S.dest.sub || ''), h('div', { cls: 'alts' }, S.options.map(r => h('button', { cls: 'altr' + (r === S.route ? ' on' : ''), onclick: () => { A.play('select'); S.route = r; showOptions(); } }, h('b', {}, N.fmtT(r.dur)), h('span', {}, N.fmtD(r.len)), r.delay > 60 && h('em', { cls: 'late' }, `+${N.fmtT(r.delay)} de trânsito`)))), h('p', { cls: 'note' }, best ? 'Tempo com trânsito ao vivo.' : 'Tempo sem trânsito. Ligue o trânsito ao vivo nos Ajustes.'), h('div', { cls: 'row' }, h('button', { cls: 'btn alt', onclick: () => go(true) }, 'Simular'), h('button', { cls: 'btn', onclick: () => go(false) }, 'Ir agora'))], false, cancel);
