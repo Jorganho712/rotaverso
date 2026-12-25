@@ -16,8 +16,11 @@ Para publicar mudanças: `git add -A`, `git commit -m "mudança"`, `git push`. O
 
 Liga rotas com trânsito, vias coloridas, acidentes, obras, bloqueios e limite de velocidade. O plano gratuito tem cota de uso.
 
+## Tela do carro
+Um app web não pode abrir mapa no CarPlay: a Apple exige app nativo com autorização própria. A alternativa está em Ajustes › **Próxima curva no painel**: a seta, a distância e a rua aparecem em "Tocando agora" no CarPlay ou Bluetooth. Isso pausa a música de outros apps.
+
 ## De onde vêm os dados
-Mapa: OpenFreeMap/OpenStreetMap · Busca: Photon · Rotas sem chave: OSRM (servidor de demonstração) · Radares: OpenStreetMap/Overpass · Clima: Open-Meteo · Trânsito: TomTom.
+Mapa: OpenFreeMap/OpenStreetMap · Busca: Photon · Rotas sem chave: OSRM (servidor de demonstração) · Radares: OpenStreetMap/Overpass · Fotos: Wikimedia Commons · Detalhes dos lugares: OpenStreetMap · Clima: Open-Meteo · Trânsito: TomTom.
 Sua posição ou destino é enviada a esses serviços para eles responderem.
 
 ## Limites
@@ -29,4 +32,4 @@ Sua posição ou destino é enviada a esses serviços para eles responderem.
 `node servidor.cjs` e abra http://localhost:8123. Trace uma rota e toque em **Simular**.
 
 ## Mudar os mundos
-Cores, frases, sons e árvores: `js/themes.js`. Texturas e ícones: `js/art.js`. Carros: `js/car.js`.
+Cores, frases, sons e árvores: `js/themes.js`. Texturas e ícones: `js/art.js`. Carros: `js/car.js`. Busca e fotos: `js/places.js`.

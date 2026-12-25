@@ -64,6 +64,9 @@ input::placeholder{color:var(--dim);opacity:1}
 .card b{display:block;font-size:20px;line-height:1.1}
 .card.on{outline:4px solid var(--accent);outline-offset:2px}
 .stage{display:block;width:min(100%,38vh);aspect-ratio:1;margin:-14px auto -8px;touch-action:none}
+.cats,.strip{display:flex;gap:8px;overflow-x:auto;margin:0 -16px 12px;padding:2px 16px;scrollbar-width:none}.cats .chip{display:flex;align-items:center;gap:8px;flex:none}.cats .g{width:20px;height:20px}
+.strip a{flex:none;width:200px;color:var(--dim);text-decoration:none}.strip img{width:200px;height:140px;object-fit:cover;display:block;border-radius:var(--radius);background:#0003}.strip small{display:block;font-size:12px;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.place{display:flex;gap:14px;align-items:flex-start}.place>img{width:56px;height:56px}.place .note{margin:2px 0;font-weight:700;font-size:17px;color:var(--ink)}.info{color:var(--dim);font-size:15px;margin-bottom:10px}.info a{color:var(--ink);display:inline-block;padding:8px 14px 8px 0}a.btn{text-decoration:none;display:grid;place-content:center;font-size:16px;min-height:48px;padding:6px 10px}
 .lab{font-weight:800;margin:14px 0 8px;font-size:15px;color:var(--dim)}
 .chips{display:flex;flex-wrap:wrap;gap:8px}.chip{min-height:44px;padding:8px 14px;font-weight:700;border-radius:var(--radius);box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--dim) 55%,transparent)}
 .chip.on{background:var(--accent);color:var(--on);box-shadow:none}

@@ -1,13 +1,15 @@
 import { THEMES, ALERTS } from './themes.js';
 import { url, texture, badge, shade } from './art.js';
-import { mapStyle, supplyImages, plant } from './mapstyle.js';
+import { mapStyle, supplyImages, plant, poiLook } from './mapstyle.js';
 import { CarView, MODELS, WHEELS, EXTRAS, COLORS, GLOWS, DEFAULTS } from './car.js';
 import * as N from './nav.js';
 import * as A from './audio.js';
+import * as L from './places.js';
+import * as C from './carscreen.js';
 
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem('rv:' + k)) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem('rv:' + k, JSON.stringify(v)); } catch { toast('Não consegui salvar neste aparelho'); } };
-const S = { id: load('theme', null), cars: load('cars', {}), places: load('places', {}), recent: load('recent', []), mine: load('reports', []), key: load('ttkey', ''), pos: load('last', [-46.6333, -23.5505]), gps: false, v: 0, head: 0, follow: true, route: null, options: [], sim: 0 };
+const S = { id: load('theme', null), cars: load('cars', {}), places: load('places', {}), recent: load('recent', []), mine: load('reports', []), key: load('ttkey', ''), pos: load('last', [-46.6333, -23.5505]), gps: false, v: 0, head: 0, follow: true, route: null, options: [], sim: 0, on: true, carScreen: load('carscreen', false) };
 Object.assign(A.opts, load('sound', {}));
 const first = !THEMES[S.id]; if (first) S.id = 'neon';
 const T = () => THEMES[S.id], $ = s => document.querySelector(s), car = () => ({ ...DEFAULTS[T().car], ...S.cars[S.id] });
@@ -29,10 +31,14 @@ const view = new CarView(carEl, 132), me = new maplibregl.Marker({ element: carE
 let pin; const pins = new Map();
 for (const ev of ['dragstart', 'rotatestart', 'pitchstart', 'zoomstart']) map.on(ev, e => { if (e.originalEvent) free(); });
 // Enquanto há dedo na tela a câmera automática espera; mexer nela cancelaria o gesto.
-let touching = false; const free = () => { if (S.follow) { S.follow = false; hud(); } };
+let touching = false, freeAt = 0; const free = () => { freeAt = performance.now(); if (S.follow) { S.follow = false; hud(); } };
 { const c = map.getCanvasContainer(), o = { capture: true, passive: true }; c.addEventListener('touchstart', () => { touching = true; if (map.isEasing()) map.stop(); }, o); c.addEventListener('mousedown', () => { touching = true; }, o); c.addEventListener('wheel', free, o);
   for (const ev of ['touchend', 'touchcancel']) addEventListener(ev, e => { touching = e.touches.length > 0; }, o); addEventListener('mouseup', () => { touching = false; }, o); addEventListener('blur', () => { touching = false; }); }
 let hold; map.on('touchstart', e => { clearTimeout(hold); if (e.points.length === 1) hold = setTimeout(() => dropped(e.lngLat), 650); }); for (const ev of ['touchend', 'touchmove', 'touchcancel']) map.on(ev, () => clearTimeout(hold)); map.on('contextmenu', e => dropped(e.lngLat));
+map.on('click', e => { // ícones do mapa são tocáveis, com folga para o dedo
+  const { x, y } = e.point, f = map.getLayer('poi') && map.queryRenderedFeatures([[x - 14, y - 14], [x + 14, y + 14]], { layers: ['poi'] }).map(q => ({ q, d: map.project(q.geometry.coordinates).dist(e.point) })).sort((a, b) => a.d - b.d)[0]?.q; if (!f) return;
+  A.unlock(); A.play('select'); place({ name: f.properties['name:pt'] || f.properties.name || 'Lugar', sub: '', at: [...f.geometry.coordinates], osm: L.osmId(f.id), cls: f.properties.class });
+});
 const dropped = l => { if (S.nav) return; A.play('select'); preview({ name: 'Ponto no mapa', sub: `${l.lat.toFixed(5)}, ${l.lng.toFixed(5)}`, at: [l.lng, l.lat] }); };
 
 /* ---------- mundo ---------- */
@@ -60,8 +66,15 @@ let watch; function startGPS() {
 function frame(now) {
   requestAnimationFrame(frame); const dt = Math.min(.1, (now - last) / 1000); last = now; if (document.hidden) return;
   if (S.sim && S.nav) simulate(dt); const k = 1 - Math.exp(-dt * 3.2); shown.v += (S.v - shown.v) * k; let hd = S.head;
-  if (S.nav && S.off < 45) { const lead = S.sim ? 0 : S.v * Math.min(1.2, (now - lastFix) / 1000); shown.d += (Math.min(S.at + lead, S.nav.len) - shown.d) * (S.sim ? 1 : k); shown.p = N.along(S.nav, shown.d); hd = N.heading(S.nav, shown.d); }
-  else { shown.p[0] += (target[0] - shown.p[0]) * k; shown.p[1] += (target[1] - shown.p[1]) * k; }
+  const lead = Math.min(1.2, (now - lastFix) / 1000) * S.v;
+  if (S.nav && S.on) {
+    // avança pela rota, mas espera na esquina até o GPS mostrar que você virou mesmo
+    const goal = S.sim ? S.at : Math.min(S.at + Math.min(lead, S.bend ?? lead), S.nav.len); shown.d += (goal - shown.d) * (S.sim ? 1 : k); const q = N.along(S.nav, shown.d), j = S.sim ? 1 : 1 - Math.exp(-dt * 9);
+    shown.p[0] += (q[0] - shown.p[0]) * j; shown.p[1] += (q[1] - shown.p[1]) * j; const rh = S.sim ? N.heading(S.nav, shown.d) : N.bearing(N.along(S.nav, shown.d - 5), N.along(S.nav, shown.d + 2)); if (S.sim || S.v < 2 || Math.abs(N.angle(rh, S.head)) < 45) hd = rh;
+  } else { // fora da rota: posição e direção reais do GPS
+    const go = S.v > 2 && !S.sim ? lead : 0, a = S.head * Math.PI / 180, q = [target[0] + Math.sin(a) * go / 111320 / Math.cos(target[1] * Math.PI / 180), target[1] + Math.cos(a) * go / 111320]; shown.p[0] += (q[0] - shown.p[0]) * k; shown.p[1] += (q[1] - shown.p[1]) * k;
+  }
+  if (S.nav) trimRoute(now); if (S.nav && !S.follow && !touching && now - freeAt > 12000 && !$('#layer .sheet')) recenter();
   shown.head += N.angle(shown.head, hd) * (1 - Math.exp(-dt * 5)); me.setLngLat(shown.p); still += dt;
   if (S.follow && !touching && !map.isEasing() && (still < 3 || moving())) { const z = S.nav ? 17.6 - Math.min(shown.v / 30, 1) * 1.5 : map.getZoom(), b = map.getBearing(); map.jumpTo({ center: shown.p, bearing: b + N.angle(b, shown.head) * (1 - Math.exp(-dt * 2.6)), zoom: S.nav ? map.getZoom() + (z - map.getZoom()) * dt * 1.5 : z }); }
   view.draw(shown.head - map.getBearing(), Math.min(map.getPitch(), 74), shown.v, dt, 13.5 + Math.max(0, 15.5 - map.getZoom()) * 5); A.engineSpeed(shown.v);
@@ -90,15 +103,37 @@ const sheet = (title, body, full, back = close) => open([!full && h('button', { 
 
 function searchUI(slot) {
   const list = h('div'), names = { home: 'sua casa', work: 'seu trabalho' }; let seq = 0, tm;
-  const row = p => h('button', { cls: 'item', onclick: () => { A.play('select'); if (slot) { S.places[slot] = p; save('places', S.places); close(); toast('Salvo!'); return; } S.recent = [p, ...S.recent.filter(r => r.name !== p.name)].slice(0, 8); save('recent', S.recent); preview(p); } }, bdg('flag', T().ui.accent2), h('div', {}, h('b', {}, p.name), h('small', {}, p.sub)), h('em', {}, N.fmtD(N.dist(S.pos, p.at))));
-  const idle = () => list.replaceChildren(...(S.recent.length ? S.recent.map(row) : [h('p', { cls: 'note' }, 'Digite um endereço ou lugar. Você também pode segurar o dedo em qualquer ponto do mapa.')]));
-  const go = async q => { const n = ++seq; if (q.length < 3) return idle(); list.replaceChildren(h('p', { cls: 'note' }, 'Procurando…')); try { const r = await N.search(q, S.pos); if (n === seq) list.replaceChildren(...(r.length ? r.map(row) : [h('p', { cls: 'note' }, 'Nada encontrado. Tente incluir a cidade.')])); } catch { if (n === seq) list.replaceChildren(h('p', { cls: 'note' }, 'A busca não respondeu. Verifique a internet e tente de novo.')); } };
+  const note = t => h('p', { cls: 'note' }, t), row = p => h('button', { cls: 'item', onclick: () => { A.play('select'); if (slot) { keepPlace(slot, p); close(); return; } S.recent = [p, ...S.recent.filter(r => r.name !== p.name || r.sub !== p.sub)].slice(0, 8); save('recent', S.recent); preview(p); } }, bdg('flag', T().ui.accent2), h('div', {}, h('b', {}, p.name), h('small', {}, p.sub)), h('em', {}, N.fmtD(N.dist(S.pos, p.at))));
+  const idle = () => list.replaceChildren(...(S.recent.length ? S.recent.map(row) : [note('Digite um endereço ou lugar. Você também pode segurar o dedo em qualquer ponto do mapa ou tocar em um ícone.')]));
+  const run = async f => { const n = ++seq; list.replaceChildren(note('Procurando perto de você…')); try { const r = await f(); if (n === seq) list.replaceChildren(...(r.list.length ? [r.far && note('Nada bem perto. Estes são os mais próximos:'), ...r.list.map(row)].filter(Boolean) : [note('Nada encontrado na sua região. Para outra cidade, escreva o nome dela junto.')])); } catch { if (n === seq) list.replaceChildren(note('A busca não respondeu. Verifique a internet e tente de novo.')); } };
+  const go = q => q.length < 3 ? (seq++, idle()) : run(() => L.search(q, S.pos, S.key));
   const inp = h('input', { type: 'search', placeholder: slot ? `Endereço de ${names[slot]}` : 'Para onde?', autocomplete: 'off', enterkeyhint: 'search', 'aria-label': 'Buscar', oninput: () => { clearTimeout(tm); tm = setTimeout(() => go(inp.value.trim()), 380); } });
-  open(h('section', { cls: 'sheet full' }, h('div', { cls: 'hd' }, h('label', { cls: 'field' }, ico('search'), inp), h('button', { cls: 'x', 'aria-label': 'Fechar', onclick: close }, ico('close'))), list)); idle(); inp.focus();
+  const cats = h('div', { cls: 'cats' }, L.CATS.map(c => h('button', { cls: 'chip', onclick: () => { clearTimeout(tm); A.play('tap'); inp.value = ''; inp.blur(); run(() => L.category(c.id, S.pos, S.key)); } }, ico(c.icon), c.label)));
+  open(h('section', { cls: 'sheet full' }, h('div', { cls: 'hd' }, h('label', { cls: 'field' }, ico('search'), inp), h('button', { cls: 'x', 'aria-label': 'Fechar', onclick: close }, ico('close'))), !slot && cats, list)); idle(); if (slot) inp.focus();
+}
+const keepPlace = (slot, p) => { S.places[slot] = p; save('places', S.places); toast(slot === 'home' ? 'Casa salva' : 'Trabalho salvo'); };
+/* ---------- lugar: fotos, detalhes e rota ---------- */
+function place(p, back = close) {
+  const [icon, color] = poiLook(p.cls), info = h('div', { cls: 'info' }), pic = h('div', { cls: 'pics' }, h('p', { cls: 'note' }, 'Procurando fotos…')), eta = h('p', { cls: 'note' }, `A ${N.fmtD(N.dist(S.pos, p.at))} de você`), at = p.at.map(v => v.toFixed(6)), here = () => pic.isConnected;
+  const link = (t, u) => h('a', { cls: 'btn alt', href: u, target: '_blank', rel: 'noopener' }, t), go = () => { A.play('tap'); if (S.nav) stop(); preview(p); };
+  sheet(p.name, [h('div', { cls: 'place' }, bdg(icon, color), h('div', {}, eta, info)), pic, h('button', { cls: 'btn', style: 'width:100%', onclick: go }, S.nav ? 'Mudar destino para cá' : 'Ver rota até aqui'), h('div', { cls: 'row', style: 'margin-top:10px' }, link('Vista da rua', `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${at[1]},${at[0]}`), link('Mais fotos', `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name + ' ' + at[1] + ',' + at[0])}`)), h('div', { cls: 'row', style: 'margin-top:10px' }, [['home', 'Salvar como casa'], ['work', 'Salvar como trabalho']].map(([k, t]) => h('button', { cls: 'chip', onclick: () => { A.play('select'); keepPlace(k, p); } }, t)))], false, back);
+  N.routes(S.pos, p.at, S.key).then(r => { if (here()) eta.textContent = `${N.fmtT(r[0].dur)} de carro · ${N.fmtD(r[0].len)}${r[0].src === 'tomtom' ? ' · com trânsito' : ''}`; }).catch(() => { });
+  L.details(p.osm).catch(() => ({})).then(async d => {
+    const tel = String(d.phone || p.phone || '').split(';')[0].trim(); if (here()) info.replaceChildren(...[(p.sub || d.sub) && h('p', {}, p.sub || d.sub), d.hours && h('p', {}, L.hoursPt(d.hours)), tel && h('a', { href: 'tel:' + tel.replace(/[^+\d]/g, '') }, tel), d.web && h('a', { href: d.web, target: '_blank', rel: 'noopener' }, 'Site')].filter(Boolean));
+    const f = await L.photos(p.at, d); if (!here()) return; const fig = x => h('a', { href: x.page, target: '_blank', rel: 'noopener' }, h('img', { src: x.src, alt: 'Foto de ' + p.name, loading: 'lazy' }), h('small', {}, x.by)), all = [...f.own, ...f.near];
+    pic.replaceChildren(...(all.length ? [h('p', { cls: 'lab' }, f.own.length ? 'Fotos do lugar e arredores' : 'Fotos dos arredores'), h('div', { cls: 'strip' }, all.map(fig))] : [h('p', { cls: 'note' }, 'Sem fotos livres deste lugar. Toque em “Mais fotos” ou “Vista da rua”.')]));
+  });
 }
 /* ---------- rota ---------- */
 const line = c => ({ type: 'FeatureCollection', features: c.map(l => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: l } })) });
-function drawRoute() { map.getSource('route')?.setData(line(S.route ? [S.route.line] : [])); map.getSource('alt')?.setData(line(S.nav ? [] : S.options.filter(r => r !== S.route).map(r => r.line))); }
+const NEAR = 2500; let cutAt = 0, cutD = 0, farFrom = 0;
+function drawRoute() {
+  const r = S.route, put = (id, l) => map.getSource(id)?.setData(line(l)); put('alt', S.nav ? [] : S.options.filter(o => o !== r).map(o => o.line)); if (!r) { put('route', []); put('far', []); return; }
+  const d = S.nav ? shown.d : 0; cutD = d; farFrom = Math.min(r.len, d + NEAR); put('route', [N.rest(r, d, farFrom - d)]); put('far', farFrom < r.len - 1 ? [N.rest(r, farFrom)] : []);
+}
+function trimRoute(now) { // apaga a linha que já ficou para trás do carro
+  const r = S.nav; if (now - cutAt < 120 || shown.d - cutD < 1.5) return; cutAt = now; if (farFrom - shown.d < 600 && farFrom < r.len - 1) return drawRoute(); cutD = shown.d; map.getSource('route')?.setData(line([N.rest(r, shown.d, farFrom - shown.d)]));
+}
 function destPin() { pin?.remove(); pin = S.dest ? new maplibregl.Marker({ element: h('div', { cls: 'pin' }, bdg('flag', T().ui.accent)), anchor: 'bottom' }).setLngLat(S.dest.at).addTo(map) : null; }
 async function preview(p) {
   S.dest = p; destPin(); sheet(p.name, h('p', { cls: 'note' }, 'Traçando a rota…'), false, cancel);
@@ -108,7 +143,7 @@ async function preview(p) {
 function fit() { S.follow = false; const b = new maplibregl.LngLatBounds(); S.route.line.forEach(c => b.extend(c)); map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 }); map.fitBounds(b, { padding: { top: 90, bottom: Math.min(400, innerHeight * .5), left: 50, right: 50 }, pitch: 20, bearing: 0, duration: 900 }); hud(); }
 function showOptions() {
   drawRoute(); const best = S.options[0].src === 'tomtom';
-  sheet(S.dest.name, [h('p', { cls: 'note' }, S.dest.sub || ''), h('div', { cls: 'alts' }, S.options.map(r => h('button', { cls: 'altr' + (r === S.route ? ' on' : ''), onclick: () => { A.play('select'); S.route = r; showOptions(); } }, h('b', {}, N.fmtT(r.dur)), h('span', {}, N.fmtD(r.len)), r.delay > 60 && h('em', { cls: 'late' }, `+${N.fmtT(r.delay)} de trânsito`)))), h('p', { cls: 'note' }, best ? 'Tempo com trânsito ao vivo.' : 'Tempo sem trânsito. Ligue o trânsito ao vivo nos Ajustes.'), h('div', { cls: 'row' }, h('button', { cls: 'btn alt', onclick: () => go(true) }, 'Simular'), h('button', { cls: 'btn', onclick: () => go(false) }, 'Ir agora'))], false, cancel);
+  sheet(S.dest.name, [h('p', { cls: 'note' }, S.dest.sub || ''), h('div', { cls: 'alts' }, S.options.map(r => h('button', { cls: 'altr' + (r === S.route ? ' on' : ''), onclick: () => { A.play('select'); S.route = r; showOptions(); } }, h('b', {}, N.fmtT(r.dur)), h('span', {}, N.fmtD(r.len)), r.delay > 60 && h('em', { cls: 'late' }, `+${N.fmtT(r.delay)} de trânsito`)))), h('button', { cls: 'chip', style: 'margin-bottom:10px', onclick: () => { const d = S.dest; A.play('tap'); place(d, () => { if (S.dest === d && S.route) showOptions(); else close(); }); } }, 'Fotos e detalhes'), h('p', { cls: 'note' }, best ? 'Tempo com trânsito ao vivo.' : 'Tempo sem trânsito. Ligue o trânsito ao vivo nos Ajustes.'), h('div', { cls: 'row' }, h('button', { cls: 'btn alt', onclick: () => go(true) }, 'Simular'), h('button', { cls: 'btn', onclick: () => go(false) }, 'Ir agora'))], false, cancel);
   $('.scrim')?.remove();
 }
 function cancel() { close(); S.dest = S.route = null; S.options = []; destPin(); drawRoute(); recenter(); }
@@ -116,24 +151,36 @@ let lock; const awake = async () => { try { if (S.nav) lock = await navigator.wa
 document.addEventListener('visibilitychange', () => { if (!document.hidden) awake(); });
 function go(sim) {
   A.unlock(); if (!sim && !S.gps) { startGPS(); return toast('Esperando o sinal do GPS. Toque em “Ir agora” de novo em instantes.'); }
-  close(); S.nav = S.route; S.sim = sim ? 1 : 0; S.at = shown.d = 0; S.off = 0; S.miss = 0; S.said = {}; S.done = 0; S.warned = new Set(); document.body.classList.add('nav'); drawRoute(); if (sim) { S.pos = [...S.route.line[0]]; shown.p = [...S.pos]; } shown.head = S.head = N.heading(S.nav, 0);
-  recenter(); A.play('start'); A.say(T().voice.start, 1); awake(); loadCameras();
+  close(); S.nav = S.route; S.sim = sim ? 1 : 0; S.at = shown.d = 0; S.off = 0; S.miss = 0; S.on = true; S.bend = 60; S.reAt = 0; S.said = {}; S.done = 0; S.warned = new Set(); document.body.classList.add('nav'); drawRoute(); if (sim) { S.pos = [...S.route.line[0]]; shown.p = [...S.pos]; } shown.head = S.head = N.heading(S.nav, 0);
+  recenter(); A.play('start'); A.say(T().voice.start, 1); awake(); loadCameras(); carScreen();
 }
-function stop(arrived) { const sim = S.sim; S.nav = S.route = S.dest = null; S.options = []; S.sim = S.v = 0; S.limit = 0; S.warn = null; still = 0; target = [...shown.p]; document.body.classList.remove('nav'); destPin(); drawRoute(); lock?.release?.(); lock = null; recenter(); if (arrived) { A.play('arrive'); A.say(T().voice.arrive, 1); toast(T().voice.arrive); } else speechSynthesis?.cancel(); if (sim) S.gps = false; }
-function simulate(dt) { const nx = S.nav.steps.find(s => s.at > S.at + 1), d = nx ? nx.at - S.at : 99, bend = Math.abs(N.angle(N.heading(S.nav, S.at), N.heading(S.nav, S.at + 25))), goal = Math.min(15, bend > 25 ? 6 : 15, 5 + d / 5); S.v += (goal - S.v) * Math.min(1, dt * 1.6); S.at = Math.min(S.nav.len, S.at + S.v * S.sim * dt); S.pos = target = N.along(S.nav, S.at); S.off = 0; lastFix = performance.now(); guide(); near(); if (S.at >= S.nav.len - 4) stop(1); }
-async function track(p) {
-  const s = N.snap(S.nav, p, S.at); S.off = s.off; if (s.off < 45) { S.at = s.at; S.miss = 0; } else if (S.acc < 60 && ++S.miss > 3 && !S.busy) {
-    S.busy = 1; A.play('re'); A.say(T().voice.re, 1); toast('Recalculando a rota…'); const was = S.nav; try { const r = await N.routes(p, S.dest.at, S.key); if (S.nav === was) { S.nav = S.route = r[0]; S.at = shown.d = 0; S.said = {}; S.miss = 0; S.off = 0; drawRoute(); hud(); } } catch { S.miss = -4; } S.busy = 0; return;
-  } if (!S.nav) return; if (S.nav.len - S.at < 25) return stop(1); guide();
+function stop(arrived) { const sim = S.sim; S.nav = S.route = S.dest = null; S.options = []; S.sim = S.v = 0; S.limit = 0; S.warn = null; still = 0; target = [...shown.p]; document.body.classList.remove('nav'); C.stop(); destPin(); drawRoute(); lock?.release?.(); lock = null; recenter(); if (arrived) { A.play('arrive'); A.say(T().voice.arrive, 1); toast(T().voice.arrive); } else speechSynthesis?.cancel(); if (sim) S.gps = false; }
+function simulate(dt) { const nx = S.nav.steps.find(s => s.at > S.at + 1), d = nx ? nx.at - S.at : 99, bend = Math.abs(N.angle(N.heading(S.nav, S.at), N.heading(S.nav, S.at + 25))), goal = Math.min(15, bend > 25 ? 6 : 15, 5 + d / 5); S.v += (goal - S.v) * Math.min(1, dt * 1.6); S.at = Math.min(S.nav.len, S.at + S.v * S.sim * dt); S.pos = target = N.along(S.nav, S.at); S.off = 0; lastFix = performance.now(); S.on = true; guide(); near(); if (S.at >= S.nav.len - 4) stop(1); }
+function track(p) {
+  const r = S.nav, s = N.snap(r, p, S.at), tol = Math.max(14, Math.min((S.acc || 10) * 1.3, 32)), h = x => N.bearing(N.along(r, s.at + x - 5), N.along(r, s.at + x + 5));
+  const turn = Math.min(...[-14, 0, 14].map(x => Math.abs(N.angle(S.head, h(x))))), ok = s.off < tol && (S.v < 2.5 || turn < 50); S.off = s.off;
+  if (ok) { if (!S.on) { shown.d = s.at; } S.on = true; S.miss = 0; S.at = s.at; S.bend = N.bend(r, s.at); if (r.len - S.at < 25) return stop(1); return guide(); }
+  // Direção ou distância não batem com a rota: mostra o GPS real já no primeiro sinal.
+  if (S.on) { S.on = false; S.miss = 0; } if (S.v > 1.5) S.miss++;
+  if (S.miss >= 2 && (S.acc || 0) < 60 || S.miss >= 1 && s.off > 60) reroute();
 }
+async function reroute() {
+  if (S.busy || performance.now() - S.reAt < 3500) return; S.busy = 1; S.reAt = performance.now(); const was = S.nav; toast('Recalculando a rota…'); A.play('re');
+  try { const r = (await N.routes(S.pos, S.dest.at, S.key, S.v > 2 ? S.head : null))[0]; if (S.nav === was) { adopt(r); A.say(T().voice.re, 1); track(S.pos); loadCameras(); } } catch { if (S.nav === was) toast('Sem resposta das rotas. Tentando de novo.'); } S.busy = 0;
+}
+function adopt(r) { S.nav = S.route = r; S.at = shown.d = 0; S.said = {}; S.miss = 0; S.on = true; S.bend = N.bend(r, 0); S.limit = 0; drawRoute(); hud(); }
+// Com trânsito ao vivo: a cada 4 min procura caminho melhor e atualiza a previsão
+setInterval(async () => { if (!S.nav || S.sim || !S.key || S.busy || !S.on || document.hidden) return; const was = S.nav, left = was.dur * (was.len - S.at) / was.len; try { const r = (await N.routes(S.pos, S.dest.at, S.key, S.v > 2 ? S.head : null))[0]; if (S.nav !== was || r.src !== 'tomtom' || !S.on) return; if (r.dur < left - 120) { const m = Math.round((left - r.dur) / 60); adopt(r); toast(`Rota mais rápida: ${m} min a menos`); A.say(`Achei um caminho ${m} minutos mais rápido.`); } else if (Math.abs(r.len - (was.len - S.at)) < 300) { was.dur = r.dur * was.len / (was.len - S.at); guide(true); } } catch { } }, 240000);
+async function carScreen() { if (S.carScreen && !await C.start()) toast('Este aparelho não liberou a tela do carro'); else guide(true); }
 let gsig = ''; function guide(force) {
-  const r = S.nav, i = r.steps.findIndex(s => s.at > S.at + 4), s = r.steps[i] || r.steps.at(-1) || { at: r.len, icon: 'flag', text: 'Chegada ao destino' }, d = Math.max(0, s.at - S.at), n = i >= 0 && r.steps[i + 1], left = r.len - S.at, sec = r.dur * left / r.len;
+  if (!S.nav) return; const r = S.nav, i = r.steps.findIndex(s => s.at > S.at + 4), s = r.steps[i] || r.steps.at(-1) || { at: r.len, icon: 'flag', text: 'Chegada ao destino' }, d = Math.max(0, s.at - S.at), n = i >= 0 && r.steps[i + 1], left = r.len - S.at, sec = r.dur * left / r.len;
   const lim = r.limits?.find(l => S.at >= l.a && S.at < l.b)?.v || 0; if (lim !== S.limit && !force) { S.limit = lim; return hud(); }
   const key = [N.fmtD(d), s.text, Math.round(sec / 20), S.sim].join(); if (key !== gsig || force) {
     gsig = key; const on = T().ui.on;
     $('#man')?.replaceChildren(h('div', { cls: 'panel man' }, ico(s.icon, on), h('div', {}, h('b', {}, N.fmtD(d)), h('p', {}, s.text))), n && n.at - s.at < 250 ? h('div', { cls: 'panel then' }, 'Depois', ico(n.icon)) : '');
     $('#eta')?.replaceChildren(h('div', { cls: 'eta' }, h('b', {}, N.fmtT(sec)), h('span', {}, `${N.fmtD(left)} · chega ${new Date(Date.now() + sec * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`)), S.sim ? h('button', { cls: 'chip', onclick: () => { S.sim = S.sim === 1 ? 3 : S.sim === 3 ? 8 : 1; guide(true); } }, `${S.sim}×`) : '', h('button', { cls: 'btn', onclick: () => { A.play('tap'); stop(); } }, 'Sair'));
   }
+  C.show(T(), s.icon, N.fmtD(d < 300 ? Math.round(d / 50) * 50 : Math.round(d / 100) * 100), s.text, `${N.fmtT(sec)} · ${N.fmtD(left)}`);
   const low = s.text[0]?.toLowerCase() + s.text.slice(1), far = Math.max(250, S.v * 18), close = Math.max(35, S.v * 4), k = s.at.toFixed(0);
   if (d < close) { if (!S.said[k + 'b']) { S.said[k + 'b'] = S.said[k + 'a'] = 1; A.play('turn'); if (s.icon !== 'flag') A.say(s.text, 1); } } else if (d < far && !S.said[k + 'a']) { S.said[k + 'a'] = 1; A.say(`Em ${N.sayD(d)}, ${low}`); }
 }
@@ -143,7 +190,7 @@ const all = () => [...S.mine, ...S.live, ...S.cams];
 function pinsDraw(fresh) { const now = Date.now(), k = S.mine.length; S.mine = S.mine.filter(r => r.until > now); if (k !== S.mine.length) save('reports', S.mine); const ids = new Set(all().map(r => r.id)); for (const [id, m] of pins) if (fresh || !ids.has(id)) { m.remove(); pins.delete(id); } for (const r of all()) if (!pins.has(r.id)) { const a = ALERTS[r.kind]; pins.set(r.id, new maplibregl.Marker({ element: h('button', { cls: 'rp', 'aria-label': a.label, onclick: e => { e.stopPropagation(); detail(r); } }, bdg(a.icon, a.color, '')) }).setLngLat(r.at).addTo(map)); } }
 const origin = r => r.src === 'live' ? 'Ao vivo · TomTom' : r.src === 'osm' ? 'OpenStreetMap' : 'Marcado por você';
 const drop = r => { S.mine = S.mine.filter(x => x !== r); save('reports', S.mine); S.live = S.live.filter(x => x !== r); S.cams = S.cams.filter(x => x !== r); pinsDraw(); };
-function detail(r) { A.play('tap'); sheet(ALERTS[r.kind].label, [h('p', { cls: 'note' }, [r.text, origin(r)].filter(Boolean).join(' · ')), h('button', { cls: 'btn', style: 'width:100%', onclick: () => { drop(r); close(); } }, 'Não está mais lá')]); }
+function detail(r) { A.play('tap'); sheet(ALERTS[r.kind].label, [h('p', { cls: 'note' }, [r.text, origin(r)].filter(Boolean).join(' · ')), h('div', { cls: 'row' }, h('button', { cls: 'btn alt', onclick: () => { drop(r); close(); } }, 'Não está mais lá'), h('button', { cls: 'btn', onclick: () => place({ name: ALERTS[r.kind].label, sub: r.text || origin(r), at: r.at }) }, 'Fotos e rota'))]); }
 function reportUI() { sheet('O que tem na via?', [h('div', { cls: 'grid' }, Object.entries(ALERTS).map(([k, a]) => h('button', { onclick: () => { S.mine.push({ id: 'm' + Date.now(), kind: k, at: [...shown.p], until: Date.now() + a.ttl * 36e5, src: 'me' }); save('reports', S.mine); S.warned?.add(S.mine.at(-1).id); pinsDraw(); close(); A.play('report'); toast(`${a.label} marcado no mapa`); } }, bdg(a.icon, a.color, ''), a.label))), h('p', { cls: 'note', style: 'margin-top:16px' }, 'Seus avisos ficam só neste celular.')]); }
 S.warned = new Set();
 function near() {
@@ -151,7 +198,7 @@ function near() {
   if (S.warn && N.dist(S.pos, S.warn.at) > 500) { S.warn = null; hud(); } if (!hit) return; S.warned.add(hit.id); S.warn = hit; A.play('alert'); A.say(T().alerts[hit.kind]); hud(); setTimeout(() => { if (S.warn === hit) { S.warn = null; hud(); } }, 12000);
 }
 const warnUI = () => { const r = S.warn, a = ALERTS[r.kind]; return h('div', { cls: 'panel alert' }, bdg(a.icon, a.color, ''), h('div', { style: 'flex:1' }, h('b', {}, `${a.label} a ${N.fmtD(N.dist(S.pos, r.at))}`), h('small', {}, r.text || origin(r))), h('button', { onclick: () => { drop(r); S.warn = null; hud(); } }, 'Sumiu')); };
-async function loadCameras(n = 0, r = S.nav) { if (!r || S.nav !== r) return; try { const c = await N.cameras(r.line); if (S.nav === r) { S.cams = c; pinsDraw(); } } catch (e) { console.warn('radares:', e.message); if (!n) toast('Radares demorando. Vou continuar tentando.'); if (n < 8) setTimeout(() => loadCameras(n + 1, r), 30000); } }
+async function loadCameras(n = 0, r = S.nav) { if (!r || S.nav !== r) return; const old = load('cams', []); S.cams = old.filter(c => N.near(r.line, c.at) < 35); pinsDraw(); try { const c = await N.cameras(r.line); save('cams', [...c, ...old.filter(o => !c.some(x => x.id === o.id))].slice(0, 600)); if (S.nav === r) { S.cams = c; pinsDraw(); } } catch (e) { console.warn('radares:', e.message); if (!n && !S.cams.length) toast('Radares demorando. Vou continuar tentando.'); if (n < 8) setTimeout(() => loadCameras(n + 1, r), 30000); } }
 async function refreshLive() {
   N.weather(S.pos).then(w => { S.wx = w; $('#rain').hidden = !w.rain; if (!S.nav) hud(); }).catch(() => { }); if (!S.key) return;
   try { const [x, y] = S.pos, d = .09; S.live = await N.incidents([x - d, y - d, x + d, y + d], S.key); S.liveErr = ''; pinsDraw(); } catch (e) { S.liveErr = e.status === 403 || e.status === 401 ? 'Chave recusada pela TomTom.' : 'Trânsito ao vivo sem resposta agora.'; }
@@ -188,8 +235,8 @@ function settings() {
   const o = A.opts, keep = () => { save('sound', o); A.unlock(); }, tog = (k, n) => { const b = h('button', { cls: 'tog', role: 'switch', 'aria-checked': String(o[k]), onclick: () => { o[k] = !o[k]; b.setAttribute('aria-checked', o[k]); keep(); A.play('select'); if (k === 'voice' && o.voice) A.say(T().voice.start, 1); } }, n, h('i')); return b; };
   const key = h('input', { type: 'password', placeholder: 'Chave da TomTom', value: S.key, autocomplete: 'off', 'aria-label': 'Chave da TomTom' });
   sheet('Ajustes', [tog('voice', 'Voz do narrador'), tog('fx', 'Sons do mundo'), tog('engine', 'Ronco do motor'), tog('radio', 'Rádio do mundo'), h('p', { cls: 'lab' }, 'Volume'), h('input', { type: 'range', min: 0, max: 1, step: .05, value: o.vol, 'aria-label': 'Volume', oninput: e => { o.vol = +e.target.value; keep(); } }),
-    h('p', { cls: 'lab' }, 'Trânsito ao vivo'), h('p', { cls: 'note' }, S.liveErr || (S.key ? 'Chave salva. Vias coloridas, acidentes, obras e bloqueios atualizam sozinhos.' : 'Crie uma chave gratuita em developer.tomtom.com e cole aqui. Ela fica só neste celular.')), h('label', { cls: 'field' }, key), h('div', { style: 'height:12px' }), h('button', { cls: 'btn', style: 'width:100%', onclick: async () => { S.key = key.value.trim(); S.bad = 0; S.liveErr = ''; save('ttkey', S.key); if (!S.key) { S.live = []; pinsDraw(); } map.setStyle(mapStyle(S.id, T(), S.key), { diff: false }); await refreshLive(); A.play('select'); toast(!S.key ? 'Trânsito ao vivo desligado' : S.liveErr || 'Trânsito ao vivo ligado'); settings(); } }, 'Salvar chave')]);
+    h('p', { cls: 'lab' }, 'Tela do carro'), h('button', { cls: 'tog', role: 'switch', 'aria-checked': String(S.carScreen), onclick: e => { S.carScreen = !S.carScreen; save('carscreen', S.carScreen); e.currentTarget.setAttribute('aria-checked', S.carScreen); A.play('select'); S.carScreen ? S.nav && carScreen() : C.stop(); } }, 'Próxima curva no painel', h('i')), h('p', { cls: 'note' }, 'Com o celular no CarPlay ou Bluetooth, a seta e a distância aparecem em “Tocando agora”. Pausa a música de outros apps.'), h('p', { cls: 'lab' }, 'Trânsito ao vivo'), h('p', { cls: 'note' }, S.liveErr || (S.key ? 'Chave salva. Vias coloridas, acidentes, obras e bloqueios atualizam sozinhos.' : 'Crie uma chave gratuita em developer.tomtom.com e cole aqui. Ela fica só neste celular.')), !S.key && h('a', { cls: 'btn alt', style: 'display:block;margin-bottom:12px', href: 'https://developer.tomtom.com/user/register', target: '_blank', rel: 'noopener' }, 'Criar chave grátis'), h('label', { cls: 'field' }, key), h('div', { style: 'height:12px' }), h('button', { cls: 'btn', style: 'width:100%', onclick: async () => { S.key = key.value.trim(); S.bad = 0; S.liveErr = ''; save('ttkey', S.key); if (!S.key) { S.live = []; pinsDraw(); } map.setStyle(mapStyle(S.id, T(), S.key), { diff: false }); await refreshLive(); A.play('select'); toast(!S.key ? 'Trânsito ao vivo desligado' : S.liveErr || 'Trânsito ao vivo ligado'); settings(); } }, 'Salvar chave')]);
 }
 dress(); recenter(); requestAnimationFrame(frame); if (first) welcome(); else { startGPS(); refreshLive(); addEventListener('pointerdown', () => A.unlock(), { once: true }); }
 if ('serviceWorker' in navigator && isSecureContext && !/^(localhost|127\.)/.test(location.hostname)) navigator.serviceWorker.register('sw.js').catch(e => console.warn('modo offline:', e.message));
-if (location.hostname === 'localhost') window.RV = { S, map, N, A, go, preview, setWorld, garage, settings, shown };
+if (location.hostname === 'localhost') window.RV = { fix, L, C, place, searchUI, S, map, N, A, go, preview, setWorld, garage, settings, shown };

@@ -1,5 +1,5 @@
 // App abre mesmo com sinal ruim: arquivos do app rede-primeiro, bibliotecas e fontes cache-primeiro.
-const V = 'rotaverso-1', APP = ['./', 'css/app.css', ...['app', 'themes', 'art', 'car', 'audio', 'mapstyle', 'nav'].map(f => `js/${f}.js`)];
+const V = 'rotaverso-2', APP = ['./', 'css/app.css', ...['app', 'themes', 'art', 'car', 'audio', 'mapstyle', 'nav', 'places', 'carscreen'].map(f => `js/${f}.js`)];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => c.addAll(APP))); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n !== V).map(n => caches.delete(n)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

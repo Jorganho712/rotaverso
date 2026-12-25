@@ -1,6 +1,5 @@
 // Mapa real (OpenStreetMap via OpenFreeMap) vestido com o mundo escolhido.
 import { texture, badge } from './art.js';
-import { ALERTS } from './themes.js';
 const POI = { fuel: ['fuel', '#e0621b'], restaurant: ['food', '#d9466f'], fast_food: ['food', '#d9466f'], cafe: ['food', '#a8642f'], bar: ['food', '#8c4bd0'], hospital: ['hospital', '#e5383b'], pharmacy: ['hospital', '#1f9a6a'], parking: ['parking', '#2f6bff'], shop: ['shop', '#1a9aa8'], grocery: ['shop', '#1a9aa8'], school: ['school', '#b07a10'], college: ['school', '#b07a10'], lodging: ['hotel', '#6a55d8'], attraction: ['star', '#d99a00'], museum: ['star', '#d99a00'], stadium: ['star', '#d99a00'] };
 const EMPTY = { type: 'FeatureCollection', features: [] };
 const zoom = (...s) => ['interpolate', ['exponential', 1.6], ['zoom'], ...s];
@@ -13,7 +12,7 @@ export function mapStyle(id, t, key) {
   const glow = t.art === 'cyber' || t.art === 'neon';
   const label = { 'text-font': ['Noto Sans Bold'], 'text-field': ['coalesce', ['get', 'name:pt'], ['get', 'name']] }, ink = { 'text-color': P.label, 'text-halo-color': P.halo, 'text-halo-width': 1.800 };
   const h = ['coalesce', ['get', 'render_height'], 6];
-  const src = { omt: { type: 'vector', url: 'https://tiles.openfreemap.org/planet', attribution: '© OpenStreetMap · OpenMapTiles · OpenFreeMap' }, route: { type: 'geojson', data: EMPTY }, alt: { type: 'geojson', data: EMPTY }, props: { type: 'geojson', data: EMPTY } };
+  const src = { omt: { type: 'vector', url: 'https://tiles.openfreemap.org/planet', attribution: '© OpenStreetMap · OpenMapTiles · OpenFreeMap' }, route: { type: 'geojson', data: EMPTY }, far: { type: 'geojson', data: EMPTY }, alt: { type: 'geojson', data: EMPTY }, props: { type: 'geojson', data: EMPTY } };
   const live = [];
   if (key) { src.flow = { type: 'raster', tileSize: 256, maxzoom: 20, tiles: [`https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png?tileSize=256&key=${encodeURIComponent(key)}`], attribution: 'Trânsito © TomTom' }; live.push({ id: 'flow', type: 'raster', source: 'flow', paint: { 'raster-opacity': .85 } }); }
   return {
@@ -40,9 +39,9 @@ export function mapStyle(id, t, key) {
       { id: 'buildings', type: 'fill-extrusion', source: 'omt', 'source-layer': 'building', minzoom: 14, filter: ['!=', ['get', 'hide_3d'], true], paint: { 'fill-extrusion-pattern': ['step', ['%', h, 3], pat('b0'), 1, pat('b1'), 2, pat('b2')], 'fill-extrusion-height': ['*', ['min', h, 50], .34], 'fill-extrusion-base': ['*', ['coalesce', ['get', 'render_min_height'], 0], .34], 'fill-extrusion-opacity': .93 } },
       { id: 'props', type: 'fill-extrusion', source: 'props', minzoom: 14.500, paint: { 'fill-extrusion-color': ['get', 'c'], 'fill-extrusion-base': ['get', 'b'], 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-opacity': 1 } },
       { id: 'alt', type: 'line', source: 'alt', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': P.route, 'line-opacity': .45, 'line-width': zoom(8, 4, 16, 12, 19, 40) } },
-      { id: 'route-case', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': t.art === 'cyber' ? P.route2 : '#ffffff', 'line-width': zoom(8, 8, 16, 20, 19, 62), 'line-blur': glow ? 3 : 0 } },
-      { id: 'route', type: 'line', source: 'route', layout: { 'line-join': 'round' }, paint: { 'line-pattern': pat('route'), 'line-width': zoom(8, 5, 16, 14, 19, 46) } },
-      { id: 'poi', type: 'symbol', source: 'omt', 'source-layer': 'poi', minzoom: 15, filter: ['all', ['match', ['get', 'class'], Object.keys(POI), true, false], ['<=', ['get', 'rank'], 25]], layout: { ...label, 'icon-image': ['concat', `poi:${id}:`, ['get', 'class']], 'icon-size': .62, 'text-size': 11, 'text-offset': [0, 1.500], 'text-anchor': 'top', 'text-optional': true, 'text-max-width': 8, 'icon-padding': 14 }, paint: ink },
+      ...['far', 'route'].map(source => ({ id: source + '-case', type: 'line', source, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': t.art === 'cyber' ? P.route2 : '#ffffff', 'line-width': zoom(8, 8, 16, 20, 19, 62), 'line-blur': glow ? 3 : 0 } })),
+      ...['far', 'route'].map(source => ({ id: source, type: 'line', source, layout: { 'line-join': 'round' }, paint: { 'line-pattern': pat('route'), 'line-width': zoom(8, 5, 16, 14, 19, 46) } })),
+      { id: 'poi', type: 'symbol', source: 'omt', 'source-layer': 'poi', minzoom: 15, filter: ['step', ['zoom'], ...[25, 16, 90, 17, 5000].map((v, i) => i % 2 ? v : ['all', ['match', ['get', 'class'], Object.keys(POI), true, false], ['has', 'name'], ['<=', ['get', 'rank'], v]])], layout: { ...label, 'icon-image': ['concat', `poi:${id}:`, ['get', 'class']], 'icon-size': .62, 'text-size': 11, 'text-offset': [0, 1.500], 'text-anchor': 'top', 'text-optional': true, 'text-max-width': 8, 'icon-padding': 8 }, paint: ink },
       { id: 'place', type: 'symbol', source: 'omt', 'source-layer': 'place', maxzoom: 15.500, filter: cls('city', 'town', 'village', 'suburb', 'neighbourhood', 'state'), layout: { ...label, 'text-size': ['match', ['get', 'class'], 'city', 22, 'town', 17, 'state', 15, 13], 'text-transform': ['match', ['get', 'class'], ['suburb', 'neighbourhood'], 'uppercase', 'none'] }, paint: { ...ink, 'text-halo-width': 2.400 } }
     ]
   };
@@ -81,4 +80,4 @@ export function plant(map, t, force) {
   }
   sig = s; map.getSource('props').setData({ type: 'FeatureCollection', features: out });
 }
-export const alertBadge = (t, k) => badge(ALERTS[k].icon, t.art, ALERTS[k].color, 112);
+export const poiLook = c => POI[c] || ['star', '#d99a00'];
